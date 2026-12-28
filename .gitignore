@@ -4,7 +4,7 @@ release/
 *.itb
 *.dtb
 *.bin
-!configs/*.config
+!configs/*.defconfig
 
 # 本地临时
 __pycache__/

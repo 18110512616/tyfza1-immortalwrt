@@ -1,0 +1,139 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# FerroOS defconfig — 天邑 TYFZA1 2.5G + UMM1001M ASIC（Realtek RTL9617C Taurus）
+#
+# 来源快照：Heroicus/FerroOS@main configs/ferroos-tyfza1.defconfig
+# 上游快照 commit: da471006d8182ce138e131cb606081bc7bd59996
+# 本文件按 ASIC 变体固化设备符号；其余包组合与上游一致。
+#
+# ASIC 识别：U-Boot 启动 GPIO113:111 strap 读数 110（0x6，仅 GPIO111 拉低）。
+# ASIC 板 EPHY0..3 网口灯序与 FPGA 完全相反，GPIO_006/007 作 LED_USB1/0，严禁混刷。
+#
+# 红线：
+#   - 光口仅 10G-EPON(非对称)/XG-PON，不支持传统 GPON。
+#   - .itb 必须 < 48 MiB，未压缩内核 Image < 16 MiB。
+#   - ASIC 无 FPGA 比特流，不需要 squashfs-tools-unsquashfs。
+#   - FerroOS 严格 zero-LuCI：本文件不得出现任何 CONFIG_PACKAGE_luci=y。
+
+# --- Target & Device Profile ---
+CONFIG_TARGET_taurus=y
+CONFIG_TARGET_taurus_generic=y
+# CONFIG_TARGET_taurus_generic_DEVICE_tianyi_tyfza1_2p5g is not set
+CONFIG_TARGET_taurus_generic_DEVICE_tianyi_tyfza1_2p5g_asic=y
+# CONFIG_ALL_KMODS is not set
+
+# --- Kernel Size Budget Guard (< 16 MiB uncompressed Image, < 48 MiB .itb) ---
+# CONFIG_KERNEL_DEBUG_INFO is not set
+# CONFIG_KERNEL_DEBUG_INFO_BTF is not set
+
+# --- Realtek Taurus Platform, fitblk UBI, 10G PON, Dual MIPS PE & USB 3.0 ---
+CONFIG_PACKAGE_fitblk=y
+CONFIG_PACKAGE_ubi-utils=y
+CONFIG_PACKAGE_nand-utils=y
+CONFIG_PACKAGE_uboot-envtools=y
+CONFIG_PACKAGE_rtl9617c-pon-control=y
+CONFIG_PACKAGE_rtl9617c-pe-offload=y
+CONFIG_PACKAGE_kmod-rtl9617c-pe=y
+CONFIG_PACKAGE_kmod-rtl9617c-fxs=y
+CONFIG_PACKAGE_rtl9617c-fxs-tools=y
+CONFIG_PACKAGE_kmod-usb3=y
+CONFIG_PACKAGE_kmod-usb-storage=y
+CONFIG_PACKAGE_kmod-usb-storage-uas=y
+
+# --- Wi-Fi 6 AX3000 (rtw89 RTL8852CE 5G + RTL8192XBE 2.4G) + Source-Built WFO ---
+CONFIG_PACKAGE_kmod-rtw89-8852ce=y
+CONFIG_PACKAGE_kmod-rtw89-8192xbe=y
+CONFIG_PACKAGE_kmod-rtl9617c-wfo=y
+CONFIG_PACKAGE_rtl9617c-wfo-firmware=y
+# CONFIG_PACKAGE_wpad-basic-mbedtls is not set
+CONFIG_PACKAGE_wpad-mbedtls=y
+CONFIG_PACKAGE_hostapd-utils=y
+CONFIG_PACKAGE_iw=y
+
+# --- 2.5G FTTR OLT Controller (Pure Rust openwrt-fttr + UMM1001M ASIC) ---
+CONFIG_PACKAGE_openwrt-fttr=y
+CONFIG_FTTR_PLATFORM_TIANYI_TYFZA1=y
+CONFIG_PACKAGE_kmod-tyfza1-cane-fpga=y
+# ASIC 板无 SPI FPGA 比特流，不需要 sqfscat 提取 top.bin
+# CONFIG_PACKAGE_squashfs-tools-unsquashfs is not set
+
+# --- FerroOS Native Control Plane, Web UI, OTA & IPsec Gateway (Strictly Zero LuCI) ---
+# zte-core bundles ferro-apid, ferro-migrate, ferro-ipsec, ferro-upgrade, and zte-ota.
+CONFIG_PACKAGE_zte-core=y
+CONFIG_PACKAGE_ferro-web=y
+CONFIG_PACKAGE_ferro-ipsec-gw=y
+CONFIG_PACKAGE_uhttpd=y
+# CONFIG_PACKAGE_uhttpd-mod-ubus is not set
+CONFIG_PACKAGE_curl=y
+CONFIG_PACKAGE_ca-bundle=y
+CONFIG_PACKAGE_usign=y
+
+# --- Hardware Offload, IPTV Multicast Proxy, ARMv8-CE Crypto & strongSwan IPsec ---
+CONFIG_PACKAGE_kmod-crypto-gcm=y
+CONFIG_PACKAGE_kmod-crypto-sha256=y
+CONFIG_PACKAGE_kmod-nft-offload=y
+CONFIG_PACKAGE_kmod-nft-xfrm=y
+CONFIG_PACKAGE_kmod-nft-tproxy=y
+CONFIG_PACKAGE_kmod-nft-socket=y
+CONFIG_PACKAGE_kmod-nft-connlimit=y
+CONFIG_PACKAGE_kmod-sched-cake=y
+CONFIG_PACKAGE_omcproxy=y
+CONFIG_PACKAGE_ip-full=y
+CONFIG_PACKAGE_nftables-json=y
+CONFIG_PACKAGE_ethtool=y
+CONFIG_PACKAGE_xfrm=y
+CONFIG_PACKAGE_kmod-ipsec=y
+CONFIG_PACKAGE_kmod-ipsec4=y
+CONFIG_PACKAGE_kmod-ipsec6=y
+CONFIG_PACKAGE_strongswan=y
+CONFIG_PACKAGE_strongswan-charon=y
+CONFIG_PACKAGE_strongswan-swanctl=y
+CONFIG_PACKAGE_strongswan-mod-aes=y
+CONFIG_PACKAGE_strongswan-mod-attr=y
+CONFIG_PACKAGE_strongswan-mod-curve25519=y
+CONFIG_PACKAGE_strongswan-mod-gcm=y
+CONFIG_PACKAGE_strongswan-mod-gmp=y
+CONFIG_PACKAGE_strongswan-mod-hmac=y
+CONFIG_PACKAGE_strongswan-mod-kdf=y
+CONFIG_PACKAGE_strongswan-mod-kernel-netlink=y
+CONFIG_PACKAGE_strongswan-mod-pem=y
+CONFIG_PACKAGE_strongswan-mod-pubkey=y
+CONFIG_PACKAGE_strongswan-mod-random=y
+CONFIG_PACKAGE_strongswan-mod-sha1=y
+CONFIG_PACKAGE_strongswan-mod-sha2=y
+CONFIG_PACKAGE_strongswan-mod-socket-default=y
+CONFIG_PACKAGE_strongswan-mod-vici=y
+CONFIG_PACKAGE_strongswan-mod-x509=y
+
+# --- 512 MiB DDR3 zRAM & Lightweight Diagnostics ---
+CONFIG_PACKAGE_kmod-zram=y
+CONFIG_PACKAGE_zram-swap=y
+CONFIG_KERNEL_ZRAM_BACKEND_LZ4=y
+CONFIG_KERNEL_ZRAM_DEF_COMP_LZ4=y
+CONFIG_PACKAGE_miniupnpd-nftables=y
+CONFIG_PACKAGE_ddns-scripts=y
+CONFIG_PACKAGE_openssh-sftp-server=y
+CONFIG_PACKAGE_htop=y
+CONFIG_PACKAGE_iperf3=y
+
+# --- Strictly Zero LuCI & Zero ZTE-Only Packages ---
+# CONFIG_PACKAGE_luci is not set
+# CONFIG_PACKAGE_luci-light is not set
+# CONFIG_PACKAGE_luci-base is not set
+# CONFIG_PACKAGE_luci-ssl-openssl is not set
+# CONFIG_PACKAGE_luci-theme-bootstrap is not set
+# CONFIG_PACKAGE_luci-theme-argon is not set
+# CONFIG_PACKAGE_luci-theme-zwrt is not set
+# CONFIG_PACKAGE_luci-app-rtl9617c-pon is not set
+# CONFIG_PACKAGE_luci-app-rtl9617c-pe is not set
+# CONFIG_PACKAGE_luci-app-rtl9617c-qos is not set
+# CONFIG_PACKAGE_luci-app-rtl9617c-qos-v2 is not set
+# CONFIG_PACKAGE_luci-app-rtl9617c-iptv-v2 is not set
+# CONFIG_PACKAGE_luci-app-rtl9617c-multiwan is not set
+# CONFIG_PACKAGE_luci-app-rtl9617c-fxs is not set
+# CONFIG_PACKAGE_luci-app-fttr is not set
+# CONFIG_PACKAGE_zte-pon-core is not set
+# CONFIG_PACKAGE_zte-pon-tools is not set
+# CONFIG_PACKAGE_zte-pon-runtime is not set
+# CONFIG_PACKAGE_zte-fttrd is not set
+# CONFIG_PACKAGE_zte-miniolt is not set
+# CONFIG_PACKAGE_zte-wifi7-runtime is not set

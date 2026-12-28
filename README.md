@@ -1,28 +1,40 @@
-# TYFZA1 ImmortalWrt 固件
+# TYFZA1 FerroOS 固件
 
-面向 **天邑 TYFZA1**（Realtek RTL9617C / Taurus，4×Cortex-A55 + 双核 Taroko MIPS 协处理器，512 MiB DDR3 / 256 MiB SPI-NAND）的 ImmortalWrt 固件云编译仓库。
+面向 **天邑 TYFZA1**（Realtek RTL9617C / Taurus，4×Cortex-A55 + 双核 Taroko MIPS 协处理器，512 MiB DDR3 / 256 MiB SPI-NAND）的 **FerroOS** 固件云编译仓库。
 
-本仓库是**轻量覆盖层**：不含上游源码，Actions 构建时实时 clone 上游 `crysister/rtl9617c-immortalwrt@master`，铺本地 `configs/` 后编译并发布 Release；上游有新提交就自动紧跟编译。
+本仓库是**轻量覆盖层**：不含上游源码，Actions 构建时实时 clone 上游 [`Heroicus/FerroOS`](https://github.com/Heroicus/FerroOS)@`main`，复用其 `tools/multi-board/build-taurus.sh`（再由脚本拉取 `crysister/rtl9617c-immortalwrt` 内核/目标树、挂 ferroos feed、套用本仓库 defconfig）后编译并发布 Release；上游有新提交就自动紧跟编译。
 
-- 版本：**v1.0.0**
-- 上游：[`crysister/rtl9617c-immortalwrt`](https://github.com/crysister/rtl9617c-immortalwrt) 的 `master` 分支（每次构建实时记录 commit SHA）
-- 四个变体矩阵并行，各出一份固件：`tianyi_tyfza1_2p5g` / `tianyi_tyfza1_4ge` / `tianyi_tyfza1_2p5g_asic` / `tianyi_tyfza1_4ge_asic`
+- 版本：**v1.0.1**
+- 上游发行版：[`Heroicus/FerroOS`](https://github.com/Heroicus/FerroOS) 的 `main` 分支（每次构建实时记录 commit SHA）
+- 内核/目标树：`crysister/rtl9617c-immortalwrt`（由 `build-taurus.sh --upstream crysister` 拉取）
+- 界面：**FerroOS 原生 `ferro-web`（zero-LuCI）**，纯 Rust `zte-core` 控制面 + `ferro-ipsec-gw` IPsec 网关
+- 变体矩阵：`tianyi_tyfza1_2p5g`（2.5G + Pango FPGA）、`tianyi_tyfza1_2p5g_asic`（2.5G + UMM1001M ASIC）
+
+## 变体说明
+
+| Profile | 网口 | PON 协处理器 | 备注 |
+|---|---|---|---|
+| `tianyi_tyfza1_2p5g` | 1×2.5G(RTL8221B)+3×GE | Pango Cane FPGA | 含 `squashfs-tools-unsquashfs`（提取 FPGA 比特流 top.bin） |
+| `tianyi_tyfza1_2p5g_asic` | 1×2.5G+3×GE | UMM1001M ASIC | 无 FPGA 比特流，不需要 unsquashfs |
+
+> 4GE 变体（`tianyi_tyfza1_4ge` / `tianyi_tyfza1_4ge_asic`）虽在 crysister 上游 DTS 内存在，但 FerroOS 官方 `board-profile` 尚未定义；本仓库矩阵暂不编译，等上游 FerroOS 补齐后再加。
 
 ## 产物（每个变体一份）
 
 | 文件 | 用途 |
 |---|---|
 | `*-squashfs-sysupgrade.itb` | 正式固件；恢复页 / 内存版内 `sysupgrade -T` 预检后刷入 |
-| `*-initramfs-recovery.itb` | 内存引导 / 救砖镜像，U-Boot 恢复页或 TFTP `bootm` 引导 |
+| `*-recovery.itb` | 内存引导 / 救砖镜像，U-Boot 恢复页或 TFTP `bootm` 引导 |
 | `SHA256SUMS-<profile>.txt` | 对应变体的全产物校验和 |
 
-固件内置上游 9617c 原生组件：**PON 控制套件、PE 双核协处理器、QoS v2、IPTV v2、状态页温度挂件、FTTR OLT、FXS 电话口**（按硬件能力由机型 `DEVICE_PACKAGES` 并入），LuCI 中文界面、硬件流卸载、frpc / zerotier / UPnP。
-首版**未集成**代理内核（PassWall / OpenClash / sing-box 等）与反代工具 Lucky；需要时在 workflow 的组件开关或本仓库 `configs/tyfza1.config` 追加。
+固件内置 FerroOS / 9617c 原生组件：PON 控制套件、PE 双核协处理器、Wi-Fi 6 rtw89（RTL8852CE + RTL8192XBE）+ WFO 卸载、FTTR OLT（openwrt-fttr）、FXS 电话口、zRAM、UPnP、DDNS、strongSwan IPsec、硬件流卸载。
+
+**zero-LuCI 红线**：FerroOS 严格不安装任何 LuCI 包；`build-taurus.sh` 与本仓库 workflow 都有守卫，defconfig 里出现 `CONFIG_PACKAGE_luci` 直接编译失败。需要 SSH/文件传输走 `openssh-sftp-server`，Web 界面只用 ferro-web。
 
 ## 用法
 
-1. 仓库 Actions → **Build TYFZA1 ImmortalWrt** → Run workflow（手动触发会强制编译，不管上游有没有变化）
-2. 四个变体同时并行编译，全部成功后汇总到同一个 Release；只有一个开关 `publish_release`（默认 true）
+1. 仓库 Actions → **Build TYFZA1 FerroOS** → Run workflow（手动触发会强制编译，不管上游有没有变化）
+2. 两个变体同时并行编译，全部成功后汇总到同一个 Release；只有一个开关 `publish_release`（默认 true）
 3. 首次编译约 60~90 分钟（建工具链 / ccache），后续靠 ccache 明显提速
 4. 产物在 Release 与 Actions Artifacts（保留 30 天）
 
@@ -34,7 +46,7 @@ gh workflow run build.yml -f publish_release=true
 
 ### 自动跟随上游
 
-workflow 开启定时任务，每 **1 小时**检查一次 `crysister/rtl9617c-immortalwrt@master` HEAD：
+workflow 开启定时任务，每 **1 小时**检查一次 `Heroicus/FerroOS@main` HEAD：
 
 - 把上游最新 commit 与**最新 Release tag 里的上游短 SHA** 对比；
 - 已包含该 commit → 只跑 check，不编译；
@@ -42,26 +54,30 @@ workflow 开启定时任务，每 **1 小时**检查一次 `crysister/rtl9617c-i
 
 ### 变体与红线
 
-TYFZA1 四个变体（2.5G/4GE × FPGA/ASIC）**严禁混刷**；光口仅支持 10G-EPON（非对称）/ XG-PON，不支持传统 GPON。刷机流程、变体识别、分区备份与救砖见 [`docs/FLASH-TYFZA1.md`](docs/FLASH-TYFZA1.md)。
+TYFZA1 的 **FPGA / ASIC 严禁互刷**；光口仅支持 10G-EPON（非对称）/ XG-PON，不支持传统 GPON。刷机流程、变体识别、分区备份与救砖见 [`docs/FLASH-TYFZA1.md`](docs/FLASH-TYFZA1.md)；上游 FerroOS 构建口径与已知差异见 [`docs/UPSTREAM-FERROOS.md`](docs/UPSTREAM-FERROOS.md)。
 
 ## 仓库结构
 
 ```
-.github/workflows/build.yml   # 云编译流水线：跟随上游 → 铺配置 → defconfig 断言 → 编译 → Release
-configs/tyfza1.config        # 本地追加/覆盖项（基础公共包沿用上游 taurus.config）
-docs/FLASH-TYFZA1.md         # 刷机、变体识别、分区备份与救砖指南
+.github/workflows/build.yml          # 云编译流水线：跟随 FerroOS → build-taurus.sh → defconfig 守卫 → 编译 → Release
+configs/ferroos-tyfza1-2p5g.defconfig       # 2.5G FPGA 变体 FerroOS defconfig
+configs/ferroos-tyfza1-2p5g-asic.defconfig  # 2.5G ASIC 变体 FerroOS defconfig
+docs/FLASH-TYFZA1.md                  # 刷机、变体识别、分区备份与救砖指南
+docs/UPSTREAM-FERROOS.md              # FerroOS 上游口径、构建脚本与已知差异
 ```
 
 ## 版本记录
 
+### v1.0.1
+
+- 构建轨道由 crysister-LuCI 切换为 **FerroOS（zero-LuCI ferro-web）**：workflow 改为复用上游 `tools/multi-board/build-taurus.sh`，Rust 工具链 + Node 22 构建 ferro-web 前端
+- defconfig 固化为两份 2.5G 变体（FPGA / ASIC），均保持 zero-LuCI 守卫；ASIC 去掉 `squashfs-tools-unsquashfs`
+- 矩阵暂只编 FerroOS 官方覆盖的两个 2.5G 变体；4GE 待上游 board-profile 补齐
+- 上游快照：`Heroicus/FerroOS@da471006d8182ce138e131cb606081bc7bd59996`
+
 ### v1.0.0
 
-- 建立仓库：覆盖层模式 clone 上游 `crysister/rtl9617c-immortalwrt@master`
-- workflow：四变体矩阵并行编译（2.5G/4GE × FPGA/ASIC），各锁定自己的 profile，最后独立 release  job 汇总四份产物发同一 Release
-- 流水线：上游 HEAD 定时比对 → diy-part1（FTTR/FXS feeds 注入）→ feeds 安装 → 本地 config → 机型锁定 → defconfig 硬断言 → 下载 → 编译 → 每变体 `.itb` + `SHA256SUMS-<profile>.txt` → 汇总 Release
-- 构建依赖：LLVM/Clang（Taroko MIPS PE 固件）、Rust 预编译工具链 + `aarch64-unknown-linux-musl` target（PON OMCI / openwrt-fttr）
-- `configs/tyfza1.config`：追加 openssh-sftp-server、luci-app-ttyd；其余沿用上游 `taurus.config`
-- `docs/FLASH-TYFZA1.md`：免拆迁移、factory 生成、U-Boot 恢复页刷机与救砖流程
+- 建立仓库：覆盖层模式 clone 上游 `crysister/rtl9617c-immortalwrt@master`（早期 LuCI 轨道，已被 v1.0.1 替换）
 
 ## 免责
 

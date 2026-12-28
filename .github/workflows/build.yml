@@ -1,12 +1,13 @@
-name: Build TYFZA1 ImmortalWrt
+name: Build TYFZA1 FerroOS
 
-# 天邑 TYFZA1（Realtek RTL9617C Taurus）ImmortalWrt 固件云编译
-# 自动跟随上游：每小时检查 crysister/rtl9617c-immortalwrt@master，有新提交就自动编译并发布 Release
-# 手动触发：Actions → Build TYFZA1 ImmortalWrt → Run workflow（无论上游是否有变化都强制编译）
-# 四个变体（2.5G/4GE × FPGA/ASIC）矩阵并行，各出一份固件，汇总到同一个 Release
-# 产物：*-initramfs-recovery.itb（内存引导/救砖）、*-squashfs-sysupgrade.itb（正式固件）
+# 天邑 TYFZA1（Realtek RTL9617C Taurus）FerroOS 固件云编译
+# 自动跟随上游：每小时检查 Heroicus/FerroOS@main，有新提交就自动编译并发布 Release
+# 手动触发：Actions → Build TYFZA1 FerroOS → Run workflow（无论上游是否有变化都强制编译）
 #
-# 本仓库是轻量覆盖层：不含上游源码，构建时实时 clone 上游 master，铺本地 configs/ 后编译。
+# FerroOS 是 zero-LuCI 发行版：原生 ferro-web 前端 + 纯 Rust zte-core 控制面，
+# 构建方式复用上游 FerroOS 仓库的 tools/multi-board/build-taurus.sh：
+#   克隆 crysister/rtl9617c-immortalwrt 内核/目标树 → 挂 ferroos feed → 套用本仓库 defconfig → 编译。
+# 产物：*-recovery.itb（内存引导/救砖）、*-squashfs-sysupgrade.itb（正式固件）。
 
 on:
   workflow_dispatch:
@@ -16,7 +17,7 @@ on:
         required: false
         default: "true"
   schedule:
-    # 每小时检查一次上游 master HEAD；无新提交时只跑 check job，不编译
+    # 每小时检查一次上游 FerroOS main HEAD；无新提交时只跑 check job，不编译
     - cron: "0 * * * *"
 
 permissions:
@@ -28,8 +29,10 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  UPSTREAM_REPO: crysister/rtl9617c-immortalwrt
-  UPSTREAM_BRANCH: master
+  FERROOS_REPO: Heroicus/FerroOS
+  FERROOS_BRANCH: main
+  # build-taurus.sh 的内核/目标树上游：crysister（target=taurus）| openonu（target=rtl9617c）
+  TAURUS_UPSTREAM: crysister
 
 jobs:
   check:
@@ -39,20 +42,20 @@ jobs:
       changed: ${{ steps.upstream.outputs.changed }}
       sha: ${{ steps.upstream.outputs.sha }}
     steps:
-      - name: Compare upstream master HEAD with latest release
+      - name: Compare upstream FerroOS main HEAD with latest release
         id: upstream
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          SHA=$(git ls-remote https://github.com/${{ env.UPSTREAM_REPO }}.git refs/heads/${{ env.UPSTREAM_BRANCH }} | awk '{print $1}')
+          SHA=$(git ls-remote https://github.com/${{ env.FERROOS_REPO }}.git refs/heads/${{ env.FERROOS_BRANCH }} | awk '{print $1}')
           if [ -z "$SHA" ]; then
-            echo "::error::无法读取 ${{ env.UPSTREAM_REPO }}@${{ env.UPSTREAM_BRANCH }} HEAD"
+            echo "::error::无法读取 ${{ env.FERROOS_REPO }}@${{ env.FERROOS_BRANCH }} HEAD"
             exit 1
           fi
           SHORT=$(printf '%s' "$SHA" | cut -c1-7)
           echo "sha=$SHA" >> "$GITHUB_OUTPUT"
-          echo "上游 ${{ env.UPSTREAM_REPO }}@${{ env.UPSTREAM_BRANCH }} HEAD: $SHA"
+          echo "上游 ${{ env.FERROOS_REPO }}@${{ env.FERROOS_BRANCH }} HEAD: $SHA"
           LATEST_TAG=$(curl -fsSL \
             -H "Authorization: Bearer ${GH_TOKEN}" \
             -H "Accept: application/vnd.github+json" \
@@ -73,270 +76,116 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        profile:
-          - tianyi_tyfza1_2p5g        # 2.5G + Pango FPGA
-          - tianyi_tyfza1_4ge         # 4GE + Pango FPGA
-          - tianyi_tyfza1_2p5g_asic  # 2.5G + UMM1001M ASIC
-          - tianyi_tyfza1_4ge_asic    # 4GE + UMM1001M ASIC
+        include:
+          - profile: tianyi_tyfza1_2p5g
+            defconfig: configs/ferroos-tyfza1-2p5g.defconfig
+          - profile: tianyi_tyfza1_2p5g_asic
+            defconfig: configs/ferroos-tyfza1-2p5g-asic.defconfig
     runs-on: ubuntu-24.04
     timeout-minutes: 300
     env:
       PROFILE: ${{ matrix.profile }}
-      CCACHE_COMPILERCHECK: content
-      CCACHE_SLOPPINESS: file_macro,locale,time_macros
-      CCACHE_MAXSIZE: 4G
 
     steps:
-      - name: Checkout
+      - name: Checkout overlay
         uses: actions/checkout@v4
 
       - name: Free disk space
         run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/share/boost /opt/hostedtoolcache
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/share/boost /opt/hostedtoolcache/CodeQL
           sudo apt-get clean
           df -h /
 
-      - name: Install build dependencies
+      - name: Validate defconfig (zero-LuCI guard)
         run: |
-          # runner 镜像预装的微软第三方源 InRelease 偶发 403，会让整条 apt-get update 失败
-          MS_LISTS=$(grep -rl 'packages\.microsoft\.com' /etc/apt/sources.list.d/ 2>/dev/null || true)
-          if [ -n "$MS_LISTS" ]; then sudo rm -f $MS_LISTS; echo "removed: $MS_LISTS"; fi
+          set -euo pipefail
+          DEF="${{ matrix.defconfig }}"
+          test -f "$DEF" || { echo "::error::缺少 defconfig: $DEF"; exit 1; }
+          if grep -Eq '^CONFIG_PACKAGE_luci(-|=)' "$DEF"; then
+            echo "::error::$DEF 必须保持 zero-LuCI，发现 luci 包被启用"
+            grep -E '^CONFIG_PACKAGE_luci(-|=)' "$DEF"
+            exit 1
+          fi
+          grep -q "DEVICE_${{ matrix.profile }}=y" "$DEF" \
+            || { echo "::error::$DEF 未锁定 ${{ matrix.profile }}"; exit 1; }
+          echo "OK: $DEF 已锁定 ${{ matrix.profile }}，且无 LuCI 包"
+
+      - name: Install OpenWrt & LLVM/Clang build prerequisites
+        run: |
+          set -euo pipefail
           sudo apt-get update -y || { sleep 10; sudo apt-get update -y; }
           sudo apt-get install -y \
             ack antlr3 asciidoc autoconf automake autopoint binutils bison build-essential \
-            bzip2 ccache clang cmake cpio curl device-tree-compiler fastjar flex gawk gettext \
-            gcc-multilib g++-multilib git gperf haveged help2man intltool libc6-dev-i386 \
-            libelf-dev libfuse-dev libglib2.0-dev libgmp3-dev libltdl-dev libmpc-dev \
-            libmpfr-dev libncurses5-dev libncursesw5-dev libpython3-dev libreadline-dev \
-            libssl-dev libtool lld llvm lrzsz mkisofs msmtp ninja-build p7zip p7zip-full patch \
-            pkgconf python3 python3-pyelftools python3-setuptools qemu-utils rsync scons \
-            squashfs-tools subversion swig texinfo uglifyjs upx-ucl unzip vim wget xmlto \
-            xxd zlib1g-dev libgnutls28-dev libjson-c-dev libyaml-dev
-          # clang/lld/llvm：编译 Taroko MIPS PE 固件（pe-offload.bin / pe-radio.bin）
-          # Rust：rtl9617c-pon-control（OMCI）与 openwrt-fttr 需要 aarch64-musl target
-          if ! command -v rustup >/dev/null 2>&1; then
-            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
-          fi
-          export PATH="$HOME/.cargo/bin:$PATH"
-          rustup target add aarch64-unknown-linux-musl
-          echo "$(dirname "$(command -v cargo)")" >> "$GITHUB_PATH"
-          echo "Rust: $(rustc --version) / Cargo: $(cargo --version)"
-          echo "LLVM: $(clang --version | head -1)"
-          sudo apt-get autoremove --purge -y || true
-          sudo apt-get clean
+            bzip2 ccache clang cmake cpio curl device-tree-compiler file flex gawk gettext \
+            git gnutls-dev gperf haveged help2man intltool kmod libelf-dev libglib2.0-dev \
+            libgmp3-dev libltdl-dev libmpc-dev libmpfr-dev libncurses-dev libpython3-dev \
+            libreadline-dev libssl-dev libtool libyaml-dev libz-dev lld llvm mkisofs \
+            ninja-build openssl p7zip p7zip-full patch pkgconf python3 python3-nacl \
+            python3-yaml libjson-c-dev python3-ply python3-docutils python3-pyelftools \
+            qemu-utils re2c rsync scons squashfs-tools swig texinfo unzip wget xmlto \
+            xxd xz-utils zlib1g-dev zstd
 
-      - name: Clone upstream source
-        id: upstream
+      - name: Setup Rust target (aarch64-unknown-linux-musl)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-unknown-linux-musl
+
+      - name: Setup Node.js 22 for ferro-web frontend
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Clone FerroOS upstream
+        id: ferroos
         run: |
           set -euo pipefail
-          git clone --depth=1 -b "${{ env.UPSTREAM_BRANCH }}" \
-            "https://github.com/${{ env.UPSTREAM_REPO }}.git" openwrt
-          SHA=$(git -C openwrt rev-parse --short HEAD)
-          FULL=$(git -C openwrt rev-parse HEAD)
+          git clone --depth=1 -b "${{ env.FERROOS_BRANCH }}" \
+            "https://github.com/${{ env.FERROOS_REPO }}.git" ferroos
+          SHA=$(git -C ferroos rev-parse --short HEAD)
+          FULL=$(git -C ferroos rev-parse HEAD)
+          DATE=$(TZ='Asia/Shanghai' date +'%Y%m%d')
           echo "sha=${SHA}" >> "$GITHUB_OUTPUT"
           echo "full=${FULL}" >> "$GITHUB_OUTPUT"
-          echo "上游 commit: ${FULL}（profile=${PROFILE}）"
+          echo "date=${DATE}" >> "$GITHUB_OUTPUT"
+          echo "上游 FerroOS commit: ${FULL}（profile=${PROFILE}）"
 
-      - name: Load custom feeds (FTTR / FXS / 可选插件)
+      - name: Build ferro-web frontend assets
+        run: |
+          set -euo pipefail
+          node ferroos/package/zte/ferro-web/scripts/build.mjs
+
+      - name: Build Taurus firmware via upstream build-taurus.sh
         env:
-          ADD_FTTR: "true"
-          ADD_FXS: "true"
+          WORKDIR: ${{ runner.temp }}/taurus-${{ matrix.profile }}
         run: |
           set -euo pipefail
-          chmod +x openwrt/diy-part1.sh
-          cd openwrt
-          ./diy-part1.sh
-
-      - name: Restore ccache & dl
-        uses: actions/cache@v4
-        with:
-          path: |
-            openwrt/.ccache
-            openwrt/dl
-          key: tyfza1-ccache-${{ matrix.profile }}-${{ hashFiles('configs/**') }}-${{ github.run_id }}
-          restore-keys: |
-            tyfza1-ccache-${{ matrix.profile }}-${{ hashFiles('configs/**') }}-
-            tyfza1-ccache-${{ matrix.profile }}-
-            tyfza1-ccache-
-
-      - name: Update & install feeds
-        run: |
-          set -euo pipefail
-          cd openwrt
-          ./scripts/feeds update -a
-          # rtl9617c-packages 以 git submodule 聚合子仓库，确保递归拉齐
-          if [ -f feeds/rtl9617c/.gitmodules ]; then
-            (cd feeds/rtl9617c && git submodule update --init --recursive)
-          fi
-          if [ -x feeds/rtl9617c/apply-luci-patches.sh ]; then
-            ./feeds/rtl9617c/apply-luci-patches.sh || true
-          fi
-          ./scripts/feeds install -a
-          ./scripts/feeds install -a -f -p rtl9617c
-          test -d feeds/luci || { echo "::error::luci feed 缺失"; exit 1; }
-          echo "===== feeds 源 ====="; cat feeds.conf.default
-          echo "===== feeds 目录 ====="; ls feeds/
-
-      - name: Apply local configuration
-        run: |
-          set -euo pipefail
-          # 基础公共包沿用上游 configs/taurus.config；本仓库 configs/tyfza1.config 只放追加/覆盖项
-          if [ ! -f openwrt/configs/taurus.config ]; then
-            echo "::error::上游缺少 configs/taurus.config，源码结构可能已变化"
-            exit 1
-          fi
-          cp openwrt/configs/taurus.config openwrt/.config
-          cat configs/tyfza1.config >> openwrt/.config
-          # release.config：上游发布版额外包（BBR / cake / tproxy / wireguard 等），只补缺失项
-          if [ -e openwrt/configs/release.config ]; then
-            while IFS= read -r line; do
-              [ -z "$line" ] && continue
-              case "$line" in \#*) continue ;; esac
-              sym="${line%%=*}"
-              grep -q "^${sym}=" openwrt/.config || echo "$line" >> openwrt/.config
-            done < openwrt/configs/release.config
-          fi
-
-      - name: Apply local defaults (timezone)
-        run: |
-          set -euo pipefail
-          chmod +x openwrt/diy-part2.sh
-          cd openwrt && ./diy-part2.sh
-
-      - name: Apply 9617c component toggles
-        env:
-          OPT_RTL9617C_PON: "true"
-          OPT_RTL9617C_PE: "true"
-          OPT_RTL9617C_QOS_V2: "true"
-          OPT_RTL9617C_QOS_V1: "false"
-          OPT_RTL9617C_IPTV_V2: "true"
-          OPT_RTL9617C_MULTIWAN: "false"
-          OPT_RTL9617C_STATUS_TEMP: "true"
-          OPT_OPENCLASH: "false"
-          OPT_PASSWALL2: "false"
-          OPT_MOSDNS: "false"
-          OPT_LUCKY: "false"
-          OPT_WIREGUARD: "false"
-          EXTRA_PACKAGES: ""
-        run: |
-          set -euo pipefail
-          cd openwrt
-          bash .github/scripts/apply-extra-packages.sh
-
-      - name: Force target platform & device
-        run: |
-          set -euo pipefail
-          cd openwrt
-          # 与上游 builder 一致：单机型走 MULTI_PROFILE=y + PER_DEVICE_ROOTFS=y，
-          # 用 CONFIG_TARGET_DEVICE_taurus_generic_DEVICE_<profile> 勾选这一台，
-          # 让 image/Makefile 的 DEVICE_PACKAGES（WiFi / FXS / FTTR / 2.5G PHY 等）原样并入 rootfs。
-          case "${PROFILE}" in
-            tianyi_tyfza1_2p5g|tianyi_tyfza1_4ge|tianyi_tyfza1_2p5g_asic|tianyi_tyfza1_4ge_asic) ;;
-            *) echo "::error::未知 profile: ${PROFILE}"; exit 1 ;;
-          esac
-          sed -i -E "/^CONFIG_TARGET_(taurus|rtl9617c)[=_]|^# CONFIG_TARGET_(taurus|rtl9617c)[ =_]/d" .config
-          sed -i -E "/^CONFIG_TARGET_DEVICE_|^# CONFIG_TARGET_DEVICE_/d" .config
-          sed -i -E "/^CONFIG_TARGET_ALL_PROFILES|^# CONFIG_TARGET_ALL_PROFILES/d" .config
-          sed -i -E "/^CONFIG_TARGET_MULTI_PROFILE|^# CONFIG_TARGET_MULTI_PROFILE/d" .config
-          sed -i -E "/^CONFIG_TARGET_PER_DEVICE_ROOTFS|^# CONFIG_TARGET_PER_DEVICE_ROOTFS/d" .config
-          {
-            echo "CONFIG_TARGET_taurus=y"
-            echo "CONFIG_TARGET_taurus_generic=y"
-            echo "CONFIG_TARGET_ALL_PROFILES=n"
-            echo "CONFIG_TARGET_MULTI_PROFILE=y"
-            echo "CONFIG_TARGET_PER_DEVICE_ROOTFS=y"
-            echo "CONFIG_TARGET_DEVICE_taurus_generic_DEVICE_${PROFILE}=y"
-            echo "CONFIG_TARGET_DEVICE_PACKAGES_taurus_generic_DEVICE_${PROFILE}=\"\""
-          } >> .config
-          # ccache / 预编译 Rust 工具链（defconfig 前写入）
-          sed -i -E '/^#? ?CONFIG_(DEVEL|CCACHE|CCACHE_DIR|RUST_TOOLCHAINOPTS|RUST_TOOLCHAIN_NONE|RUST_TOOLCHAIN_BUILD|RUST_TOOLCHAIN_PREBUILT|RUST_TOOLCHAIN_HOST|USE_RUST_BUILD|USE_RUST_PREBUILT|USE_RUST_HOST|USE_RUST_TOOLCHAIN|RUST_SCCACHE|RUST_SCCACHE_DIR|KERNEL_RUST|BUILD_BINDGEN|USE_CBINDGEN|USE_CORROSION)[= ]/d' .config
-          echo "CONFIG_DEVEL=y" >> .config
-          echo "CONFIG_CCACHE=y" >> .config
-          echo 'CONFIG_CCACHE_DIR=""' >> .config
-          {
-            echo "CONFIG_RUST_TOOLCHAINOPTS=y"
-            echo "# CONFIG_RUST_TOOLCHAIN_NONE is not set"
-            echo "# CONFIG_RUST_TOOLCHAIN_BUILD is not set"
-            echo "CONFIG_RUST_TOOLCHAIN_PREBUILT=y"
-            echo "# CONFIG_RUST_TOOLCHAIN_HOST is not set"
-            echo "CONFIG_USE_RUST_PREBUILT=y"
-            echo "CONFIG_USE_RUST_TOOLCHAIN=y"
-            echo "# CONFIG_KERNEL_RUST is not set"
-            echo "# CONFIG_BUILD_BINDGEN is not set"
-            echo "# CONFIG_USE_CBINDGEN is not set"
-            echo "# CONFIG_USE_CORROSION is not set"
-          } >> .config
-
-          DC_LOG="${RUNNER_TEMP}/defconfig.log"
-          if ! make defconfig > "${DC_LOG}" 2>&1; then
-            echo "::error::make defconfig 失败"
-            tail -80 "${DC_LOG}" | sed 's/^/::error::  /'
-            exit 1
-          fi
-          if grep -q "changes choice state" "${DC_LOG}"; then
-            echo "::error::defconfig 出现 choice state 冲突（同一 choice 写了多个成员）"
-            grep -n -B2 "changes choice state" "${DC_LOG}" | sed 's/^/::error::  /'
-            exit 1
-          fi
-
-          echo "--- defconfig 后实际选择 ---"
-          grep -E "^CONFIG_TARGET_(taurus|DEVICE|ALL_PROFILES|MULTI_PROFILE|PER_DEVICE_ROOTFS)" .config || true
-
-          # 硬校验：机型 / 设备包合并开关必须生效
-          grep -q "^CONFIG_TARGET_MULTI_PROFILE=y" .config || { echo "::error::MULTI_PROFILE 没生效"; exit 1; }
-          grep -q "^CONFIG_TARGET_PER_DEVICE_ROOTFS=y" .config || { echo "::error::PER_DEVICE_ROOTFS 没生效"; exit 1; }
-          grep -q "^CONFIG_TARGET_DEVICE_taurus_generic_DEVICE_${PROFILE}=y" .config \
-            || { echo "::error::设备未选中: ${PROFILE}"; exit 1; }
-          EXTRA=$(grep -oE "^CONFIG_TARGET_DEVICE_taurus_generic_DEVICE_[A-Za-z0-9_.-]+=y" .config \
-            | sed 's/.*_DEVICE_//; s/=y$//' | grep -vx "${PROFILE}" || true)
-          [ -z "${EXTRA}" ] || { echo "::error::除 ${PROFILE} 外还勾中了: ${EXTRA}"; exit 1; }
-          grep -q "^CONFIG_CCACHE=y" .config || { echo "::error::CONFIG_CCACHE=y 未生效"; exit 1; }
-          grep -q "^CONFIG_USE_RUST_PREBUILT=y" .config || { echo "::error::预编译 Rust 未生效"; exit 1; }
-          if grep -q '^CONFIG_USE_LLVM_BUILD=y$' .config; then
-            echo "::error::CONFIG_USE_LLVM_BUILD=y 被意外拉起（会触发 LLVM 源码长编译），已拦截"
-            exit 1
-          fi
-          echo "✅ 机型锁定 ${PROFILE}，MULTI_PROFILE / PER_DEVICE_ROOTFS / ccache / 预编译 Rust 均生效"
-
-      - name: Download sources
-        working-directory: openwrt
-        run: |
-          make download -j8 || make download -j1
-          # 清掉下载失败留下的空/极小残片（限深 1 层，避免误删 go-mod-cache 解压源码树）
-          find dl -maxdepth 1 -type f -size -1024c -delete || true
-
-      - name: Build firmware
-        working-directory: openwrt
-        run: |
-          CCACHE_DIR="$PWD/.ccache" ccache -z || true
-          if command -v cargo >/dev/null 2>&1; then
-            export RTL9617C_CARGO="$(command -v cargo)"
-            export RTL9617C_USE_HOST_RUST=0
-          fi
-          make -j$(nproc) || make -j1 || make -j1 V=s
-          CCACHE_DIR="$PWD/.ccache" ccache -s || true
+          bash ferroos/tools/multi-board/build-taurus.sh \
+            --upstream "${{ env.TAURUS_UPSTREAM }}" \
+            --profile "${{ matrix.profile }}" \
+            --defconfig "${{ github.workspace }}/${{ matrix.defconfig }}" \
+            --workdir "${WORKDIR}" \
+            --with-fttr
+          # crysister 上游目标树产物目录：<workdir>/crysister-src/bin/targets/taurus/generic
+          echo "OUT_DIR=${WORKDIR}/${{ env.TAURUS_UPSTREAM }}-src/bin/targets/taurus/generic" >> "$GITHUB_ENV"
 
       - name: Collect artifacts
         id: collect
         run: |
           set -euo pipefail
           mkdir -p release
-          find openwrt/bin/targets/taurus/generic -maxdepth 1 -type f -exec cp -v {} release/ \;
-          ls -lh release/
-          REC=$(ls release/*initramfs-recovery.itb 2>/dev/null | head -1)
-          SYS=$(ls release/*squashfs-sysupgrade.itb 2>/dev/null | head -1)
+          echo "产物目录: ${OUT_DIR}"
+          ls -lh "${OUT_DIR}" || true
+          find "${OUT_DIR}" -maxdepth 1 -type f \( \
+            -name '*sysupgrade.itb' -o -name '*recovery.itb' -o \
+            -name '*.manifest' -o -name '*.buildinfo' -o -name '*.json' \
+            \) -exec cp -v {} release/ \;
+          REC=$(ls release/*recovery.itb 2>/dev/null | head -1)
+          SYS=$(ls release/*sysupgrade.itb 2>/dev/null | head -1)
           if [ -z "${REC}" ] || [ -z "${SYS}" ]; then
-            echo "::error::缺少 initramfs-recovery 或 squashfs-sysupgrade 产物"
+            echo "::error::缺少 recovery 或 sysupgrade 产物"
             ls -l release/ || true
             exit 1
           fi
-          # 机型专属功能包（WiFi / FXS / FTTR）由 image/Makefile DEVICE_PACKAGES 并入，
-          # 这里只在 manifest 层面核对核心 9617c 组件没被静默剔除。
-          MF=$(ls openwrt/bin/targets/taurus/generic/*.manifest | head -1)
-          for p in rtl9617c-pon-control rtl9617c-pe-offload openwrt-fttr luci-app-fttr; do
-            grep -q "^${p} " "$MF" && echo "manifest: ${p} 在固件内" || echo "::warning::manifest: ${p} 不在固件内"
-          done
-          # 每个变体单独一份校验和，避免汇总时互相覆盖
           (cd release && sha256sum *.itb > "SHA256SUMS-${PROFILE}.txt")
           (cd release && sha256sum *.manifest *.json *.buildinfo >> "SHA256SUMS-${PROFILE}.txt" || true)
           cat "release/SHA256SUMS-${PROFILE}.txt"
@@ -344,7 +193,7 @@ jobs:
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: tyfza1-${{ steps.upstream.outputs.sha }}-${{ matrix.profile }}
+          name: ferroos-tyfza1-${{ steps.ferroos.outputs.sha }}-${{ matrix.profile }}
           path: release/
           retention-days: 30
 
@@ -362,19 +211,19 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          SHA=$(git ls-remote https://github.com/${{ env.UPSTREAM_REPO }}.git refs/heads/${{ env.UPSTREAM_BRANCH }} | awk '{print $1}')
+          SHA=$(git ls-remote https://github.com/${{ env.FERROOS_REPO }}.git refs/heads/${{ env.FERROOS_BRANCH }} | awk '{print $1}')
           SHORT=$(printf '%s' "$SHA" | cut -c1-7)
           DATE=$(TZ='Asia/Shanghai' date +'%Y%m%d')
           echo "sha=${SHORT}" >> "$GITHUB_OUTPUT"
           echo "full=${SHA}" >> "$GITHUB_OUTPUT"
           echo "date=${DATE}" >> "$GITHUB_OUTPUT"
-          echo "tag=tyfza1-${DATE}-${SHORT}-r${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
-          echo "Release tag: tyfza1-${DATE}-${SHORT}-r${GITHUB_RUN_NUMBER}"
+          echo "tag=ferroos-tyfza1-${DATE}-${SHORT}-r${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
+          echo "Release tag: ferroos-tyfza1-${DATE}-${SHORT}-r${GITHUB_RUN_NUMBER}"
 
       - name: Download all firmware artifacts
         uses: actions/download-artifact@v4
         with:
-          pattern: tyfza1-*
+          pattern: ferroos-tyfza1-*
           merge-multiple: false
           path: artifacts
 
@@ -388,27 +237,26 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.rev.outputs.tag }}
-          name: "TYFZA1 ImmortalWrt ${{ steps.rev.outputs.date }} (${{ steps.rev.outputs.sha }})"
+          name: "TYFZA1 FerroOS ${{ steps.rev.outputs.date }} (${{ steps.rev.outputs.sha }})"
           body: |
-            ### 天邑 TYFZA1（RTL9617C Taurus）ImmortalWrt 固件
+            ### 天邑 TYFZA1（RTL9617C Taurus）FerroOS 固件
 
-            - 上游：`${{ env.UPSTREAM_REPO }}@${{ env.UPSTREAM_BRANCH }}` (`${{ steps.rev.outputs.full }}`)
-            - 本批四个变体各一份（变体必须与真机一致，严禁混刷）：
+            - 发行版：[`Heroicus/FerroOS`](https://github.com/Heroicus/FerroOS)@`${{ env.FERROOS_BRANCH }}` (`${{ steps.rev.outputs.full }}`)
+            - 内核/目标树：`${{ env.TAURUS_UPSTREAM }}`（build-taurus.sh 叠加 ferroos feed）
+            - 变体：
               - `tianyi_tyfza1_2p5g`（2.5G + Pango FPGA）
-              - `tianyi_tyfza1_4ge`（4GE + Pango FPGA）
               - `tianyi_tyfza1_2p5g_asic`（2.5G + UMM1001M ASIC）
-              - `tianyi_tyfza1_4ge_asic`（4GE + UMM1001M ASIC）
-            - 配置：`configs/tyfza1.config`（基础公共包沿用上游 `configs/taurus.config`）
-            - 组件：PON 控制 / PE 协处理器 / QoS v2 / IPTV v2 / 状态挂件 / FTTR OLT / FXS 电话口（按硬件能力并入）
+            - 界面：FerroOS 原生 `ferro-web`（zero-LuCI），纯 Rust `zte-core` 控制面 + `ferro-ipsec-gw` IPsec 网关
+            - 组件：PON 控制 / PE 协处理器 / Wi-Fi 6 rtw89 + WFO / FTTR OLT / FXS 电话口 / zRAM / strongSwan
 
             ### 产物说明（每个变体一份）
 
             | 文件 | 用途 |
             |---|---|
-            | `*-squashfs-sysupgrade.itb` | 正式固件；内存版/恢复页内 `sysupgrade -T` 预检后刷入 |
-            | `*-initramfs-recovery.itb` | 内存引导 / 救砖镜像，U-Boot 恢复页或 TFTP `bootm` 引导 |
+            | `*-squashfs-sysupgrade.itb` | 正式固件；恢复页 / 内存版内 `sysupgrade -T` 预检后刷入 |
+            | `*-recovery.itb` | 内存引导 / 救砖镜像，U-Boot 恢复页或 TFTP `bootm` 引导 |
             | `SHA256SUMS-<profile>.txt` | 对应变体的全产物校验和 |
 
-            > 刷机流程、变体识别与救砖见仓库 `docs/FLASH-TYFZA1.md`。首刷必须先备份原厂分区，并核对后台 `board_name` 与机型一致。
+            > 刷机流程、变体识别与救砖见仓库 `docs/FLASH-TYFZA1.md`。首刷必须先备份原厂分区，并核对后台 `board_name` 与机型一致。FPGA / ASIC 严禁互刷。
           files: artifacts/**
           fail_on_unmatched_files: false

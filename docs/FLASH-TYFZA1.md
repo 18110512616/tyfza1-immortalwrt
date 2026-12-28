@@ -7,18 +7,18 @@
 > - [`lyq1996/rtl9617c-uboot`](https://github.com/lyq1996/rtl9617c-uboot)
 > - [`Heroicus/FerroOS`  TYFZA1 指南](https://github.com/Heroicus/FerroOS/blob/main/docs/boards/tyfza1.md)
 >
-> 本仓库产出的是 LuCI ImmortalWrt 固件，FIT 镜像格式与恢复流程和上述指南一致。
+> 本仓库产出的是 **FerroOS（zero-LuCI，原生 ferro-web 界面）** 固件，FIT 镜像格式与恢复流程和上述指南一致。
 
 ## 1. 先确认自己的硬件变体（选错不可互刷）
 
-TYFZA1 有 **2.5G / 4GE** × **Pango FPGA / UMM1001M ASIC** 四个变体，对应四个编译 profile：
+TYFZA1 硬件有 **2.5G / 4GE** × **Pango FPGA / UMM1001M ASIC** 四个变体；本仓库矩阵当前只编 FerroOS 官方覆盖的两个 2.5G 变体：
 
 | profile | 网口 | 光下联 | 说明 |
 | --- | --- | --- | --- |
-| `tianyi_tyfza1_2p5g` | 1×2.5G + 3×GE | Pango Cane FPGA | 默认 |
-| `tianyi_tyfza1_4ge` | 4×GE | Pango Cane FPGA | |
-| `tianyi_tyfza1_2p5g_asic` | 1×2.5G + 3×GE | UMM1001M ASIC | |
-| `tianyi_tyfza1_4ge_asic` | 4×GE | UMM1001M ASIC | |
+| `tianyi_tyfza1_2p5g` | 1×2.5G + 3×GE | Pango Cane FPGA | 默认，含 unsquashfs 提取 FPGA 比特流 |
+| `tianyi_tyfza1_2p5g_asic` | 1×2.5G + 3×GE | UMM1001M ASIC | 无 FPGA 比特流 |
+
+> 4GE 变体（`tianyi_tyfza1_4ge` / `tianyi_tyfza1_4ge_asic`）上游 FerroOS board-profile 尚未定义，暂不编译；拿到 4GE 设备先不要用本仓库固件。
 
 - **FPGA / ASIC 识别**：U-Boot 启动时由 `GPIO113:111` 电阻跳线读数区分，`110`（0x6，仅 GPIO111 拉低）= ASIC 版，其余 = FPGA 版。
 - **ASIC 与 FPGA 网口灯序相反**，`GPIO_006/007` 在 ASIC 上作 `LED_USB1/0`；混刷会灯序错乱、FTTR 异常。
@@ -95,9 +95,9 @@ rtl9617c-factory dump --model tianyi-tyfza1-2p5g --device mtd4-ubi_device.bin
 
 ### 步骤 4：首次进入
 
-- 管理地址 `http://192.168.1.1/`（LuCI）。
+- 管理地址 `http://192.168.1.1/`（FerroOS 原生 ferro-web 界面，**不是 LuCI**）。
 - 核对板型：`cat /proc/device-tree/compatible`，期望 `tianyi,tyfza1-2p5g`（或对应变体）。
-- 日常升级：用正式 `*-squashfs-sysupgrade.itb`，先 `sysupgrade -T <image.itb>` 预检；`*-initramfs-recovery.itb` 仅用于内存启动救砖。
+- 日常升级：用正式 `*-squashfs-sysupgrade.itb`，先 `sysupgrade -T <image.itb>` 预检；`*-recovery.itb` 仅用于内存启动救砖。
 
 ## 4. 救砖与回退原厂
 
