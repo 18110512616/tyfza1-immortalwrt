@@ -3,6 +3,7 @@ name: Build TYFZA1 ImmortalWrt
 # 天邑 TYFZA1（Realtek RTL9617C Taurus）ImmortalWrt 固件云编译
 # 自动跟随上游：每小时检查 crysister/rtl9617c-immortalwrt@master，有新提交就自动编译并发布 Release
 # 手动触发：Actions → Build TYFZA1 ImmortalWrt → Run workflow（无论上游是否有变化都强制编译）
+# 四个变体（2.5G/4GE × FPGA/ASIC）矩阵并行，各出一份固件，汇总到同一个 Release
 # 产物：*-initramfs-recovery.itb（内存引导/救砖）、*-squashfs-sysupgrade.itb（正式固件）
 #
 # 本仓库是轻量覆盖层：不含上游源码，构建时实时 clone 上游 master，铺本地 configs/ 后编译。
@@ -14,16 +15,6 @@ on:
         description: "发布 GitHub Release"
         required: false
         default: "true"
-      profile:
-        description: "机型变体（必须与真机一致，严禁混刷）"
-        required: false
-        default: "tianyi_tyfza1_2p5g"
-        type: choice
-        options:
-          - tianyi_tyfza1_2p5g          # 2.5G + Pango FPGA（默认）
-          - tianyi_tyfza1_4ge           # 4GE + Pango FPGA
-          - tianyi_tyfza1_2p5g_asic     # 2.5G + UMM1001M ASIC
-          - tianyi_tyfza1_4ge_asic      # 4GE + UMM1001M ASIC
   schedule:
     # 每小时检查一次上游 master HEAD；无新提交时只跑 check job，不编译
     - cron: "0 * * * *"
@@ -39,9 +30,6 @@ concurrency:
 env:
   UPSTREAM_REPO: crysister/rtl9617c-immortalwrt
   UPSTREAM_BRANCH: master
-  # 上游默认开启的 9617c 组件（PON / PE / QoS-v2 / IPTV-v2 / 状态挂件 / FTTR / FXS）
-  ENABLE_CCACHE: "true"
-  USE_RUST_PREBUILT: "true"
 
 jobs:
   check:
@@ -82,10 +70,18 @@ jobs:
   build:
     needs: check
     if: ${{ github.event_name == 'workflow_dispatch' || needs.check.outputs.changed == 'true' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        profile:
+          - tianyi_tyfza1_2p5g        # 2.5G + Pango FPGA
+          - tianyi_tyfza1_4ge         # 4GE + Pango FPGA
+          - tianyi_tyfza1_2p5g_asic  # 2.5G + UMM1001M ASIC
+          - tianyi_tyfza1_4ge_asic    # 4GE + UMM1001M ASIC
     runs-on: ubuntu-24.04
     timeout-minutes: 300
     env:
-      PROFILE: ${{ github.event.inputs.profile || 'tianyi_tyfza1_2p5g' }}
+      PROFILE: ${{ matrix.profile }}
       CCACHE_COMPILERCHECK: content
       CCACHE_SLOPPINESS: file_macro,locale,time_macros
       CCACHE_MAXSIZE: 4G
@@ -137,11 +133,8 @@ jobs:
             "https://github.com/${{ env.UPSTREAM_REPO }}.git" openwrt
           SHA=$(git -C openwrt rev-parse --short HEAD)
           FULL=$(git -C openwrt rev-parse HEAD)
-          DATE=$(TZ='Asia/Shanghai' date +'%Y%m%d')
           echo "sha=${SHA}" >> "$GITHUB_OUTPUT"
           echo "full=${FULL}" >> "$GITHUB_OUTPUT"
-          echo "date=${DATE}" >> "$GITHUB_OUTPUT"
-          echo "tag=tyfza1-${DATE}-${SHA}-r${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
           echo "上游 commit: ${FULL}（profile=${PROFILE}）"
 
       - name: Load custom feeds (FTTR / FXS / 可选插件)
@@ -160,9 +153,10 @@ jobs:
           path: |
             openwrt/.ccache
             openwrt/dl
-          key: tyfza1-ccache-${{ hashFiles('configs/**') }}-${{ github.run_id }}
+          key: tyfza1-ccache-${{ matrix.profile }}-${{ hashFiles('configs/**') }}-${{ github.run_id }}
           restore-keys: |
-            tyfza1-ccache-${{ hashFiles('configs/**') }}-
+            tyfza1-ccache-${{ matrix.profile }}-${{ hashFiles('configs/**') }}-
+            tyfza1-ccache-${{ matrix.profile }}-
             tyfza1-ccache-
 
       - name: Update & install feeds
@@ -331,8 +325,6 @@ jobs:
           ls -lh release/
           REC=$(ls release/*initramfs-recovery.itb 2>/dev/null | head -1)
           SYS=$(ls release/*squashfs-sysupgrade.itb 2>/dev/null | head -1)
-          echo "rec=${REC}" >> "$GITHUB_OUTPUT"
-          echo "sys=${SYS}" >> "$GITHUB_OUTPUT"
           if [ -z "${REC}" ] || [ -z "${SYS}" ]; then
             echo "::error::缺少 initramfs-recovery 或 squashfs-sysupgrade 产物"
             ls -l release/ || true
@@ -344,43 +336,79 @@ jobs:
           for p in rtl9617c-pon-control rtl9617c-pe-offload openwrt-fttr luci-app-fttr; do
             grep -q "^${p} " "$MF" && echo "manifest: ${p} 在固件内" || echo "::warning::manifest: ${p} 不在固件内"
           done
-
-      - name: Write SHA256SUMS
-        run: |
-          cd release
-          sha256sum *.itb > SHA256SUMS.txt 2>/dev/null || true
-          sha256sum *.manifest *.json *.buildinfo >> SHA256SUMS.txt 2>/dev/null || true
-          cat SHA256SUMS.txt
+          # 每个变体单独一份校验和，避免汇总时互相覆盖
+          (cd release && sha256sum *.itb > "SHA256SUMS-${PROFILE}.txt")
+          (cd release && sha256sum *.manifest *.json *.buildinfo >> "SHA256SUMS-${PROFILE}.txt" || true)
+          cat "release/SHA256SUMS-${PROFILE}.txt"
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: tyfza1-${{ steps.upstream.outputs.sha }}
+          name: tyfza1-${{ steps.upstream.outputs.sha }}-${{ matrix.profile }}
           path: release/
           retention-days: 30
 
+  release:
+    needs: [check, build]
+    if: >-
+      always() && needs.build.result == 'success' &&
+      (github.event_name == 'workflow_dispatch' || needs.check.outputs.changed == 'true') &&
+      inputs.publish_release != 'false'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Resolve upstream revision & tag
+        id: rev
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          SHA=$(git ls-remote https://github.com/${{ env.UPSTREAM_REPO }}.git refs/heads/${{ env.UPSTREAM_BRANCH }} | awk '{print $1}')
+          SHORT=$(printf '%s' "$SHA" | cut -c1-7)
+          DATE=$(TZ='Asia/Shanghai' date +'%Y%m%d')
+          echo "sha=${SHORT}" >> "$GITHUB_OUTPUT"
+          echo "full=${SHA}" >> "$GITHUB_OUTPUT"
+          echo "date=${DATE}" >> "$GITHUB_OUTPUT"
+          echo "tag=tyfza1-${DATE}-${SHORT}-r${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
+          echo "Release tag: tyfza1-${DATE}-${SHORT}-r${GITHUB_RUN_NUMBER}"
+
+      - name: Download all firmware artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: tyfza1-*
+          merge-multiple: false
+          path: artifacts
+
+      - name: List collected assets
+        run: |
+          find artifacts -type f | sort
+          echo "--- itb 计数 ---"
+          find artifacts -name '*.itb' | wc -l
+
       - name: Publish Release
-        if: ${{ inputs.publish_release != 'false' }}
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ steps.upstream.outputs.tag }}
-          name: "TYFZA1 ImmortalWrt ${{ steps.upstream.outputs.date }} (${{ steps.upstream.outputs.sha }})"
+          tag_name: ${{ steps.rev.outputs.tag }}
+          name: "TYFZA1 ImmortalWrt ${{ steps.rev.outputs.date }} (${{ steps.rev.outputs.sha }})"
           body: |
             ### 天邑 TYFZA1（RTL9617C Taurus）ImmortalWrt 固件
 
-            - 上游：`${{ env.UPSTREAM_REPO }}@${{ env.UPSTREAM_BRANCH }}` (`${{ steps.upstream.outputs.full }}`)
-            - 机型：`${{ env.PROFILE }}`（变体必须与真机一致，严禁混刷）
+            - 上游：`${{ env.UPSTREAM_REPO }}@${{ env.UPSTREAM_BRANCH }}` (`${{ steps.rev.outputs.full }}`)
+            - 本批四个变体各一份（变体必须与真机一致，严禁混刷）：
+              - `tianyi_tyfza1_2p5g`（2.5G + Pango FPGA）
+              - `tianyi_tyfza1_4ge`（4GE + Pango FPGA）
+              - `tianyi_tyfza1_2p5g_asic`（2.5G + UMM1001M ASIC）
+              - `tianyi_tyfza1_4ge_asic`（4GE + UMM1001M ASIC）
             - 配置：`configs/tyfza1.config`（基础公共包沿用上游 `configs/taurus.config`）
             - 组件：PON 控制 / PE 协处理器 / QoS v2 / IPTV v2 / 状态挂件 / FTTR OLT / FXS 电话口（按硬件能力并入）
 
-            ### 产物说明
+            ### 产物说明（每个变体一份）
 
             | 文件 | 用途 |
             |---|---|
             | `*-squashfs-sysupgrade.itb` | 正式固件；内存版/恢复页内 `sysupgrade -T` 预检后刷入 |
             | `*-initramfs-recovery.itb` | 内存引导 / 救砖镜像，U-Boot 恢复页或 TFTP `bootm` 引导 |
-            | `SHA256SUMS.txt` | 全产物校验和 |
+            | `SHA256SUMS-<profile>.txt` | 对应变体的全产物校验和 |
 
             > 刷机流程、变体识别与救砖见仓库 `docs/FLASH-TYFZA1.md`。首刷必须先备份原厂分区，并核对后台 `board_name` 与机型一致。
-          files: release/*
+          files: artifacts/**
           fail_on_unmatched_files: false
