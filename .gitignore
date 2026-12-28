@@ -1,0 +1,12 @@
+# 构建产物
+openwrt/
+release/
+*.itb
+*.dtb
+*.bin
+!configs/*.config
+
+# 本地临时
+__pycache__/
+*.pyc
+/tmp/
