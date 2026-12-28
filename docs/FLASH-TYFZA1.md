@@ -20,6 +20,8 @@ TYFZA1 硬件有 **2.5G / 4GE** × **Pango FPGA / UMM1001M ASIC** 四个变体�
 
 > 4GE 变体（`tianyi_tyfza1_4ge` / `tianyi_tyfza1_4ge_asic`）上游 FerroOS board-profile 尚未定义，暂不编译；拿到 4GE 设备先不要用本仓库固件。
 
+> **本机已确认带 1×2.5G 口（排除 4GE 版）**；剩余待确认的是 FPGA 还是 ASIC（见下）。
+
 - **FPGA / ASIC 识别**：U-Boot 启动时由 `GPIO113:111` 电阻跳线读数区分，`110`（0x6，仅 GPIO111 拉低）= ASIC 版，其余 = FPGA 版。
 - **ASIC 与 FPGA 网口灯序相反**，`GPIO_006/007` 在 ASIC 上作 `LED_USB1/0`；混刷会灯序错乱、FTTR 异常。
 - 进系统后核对：`cat /tmp/sysinfo/board_name`，必须与镜像 profile 的 `SUPPORTED_DEVICES` 一致（如 `tianyi,tyfza1-2p5g`）再 `sysupgrade`。

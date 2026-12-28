@@ -1,7 +1,7 @@
 name: Build TYFZA1 FerroOS
 
 # 天邑 TYFZA1（Realtek RTL9617C Taurus）FerroOS 固件云编译
-# 自动跟随上游：每小时检查 Heroicus/FerroOS@main，有新提交就自动编译并发布 Release
+# 自动跟随上游：每 2 小时检查 Heroicus/FerroOS@main，有新提交就自动编译并发布 Release
 # 手动触发：Actions → Build TYFZA1 FerroOS → Run workflow（无论上游是否有变化都强制编译）
 #
 # FerroOS 是 zero-LuCI 发行版：原生 ferro-web 前端 + 纯 Rust zte-core 控制面，
@@ -17,8 +17,8 @@ on:
         required: false
         default: "true"
   schedule:
-    # 每小时检查一次上游 FerroOS main HEAD；无新提交时只跑 check job，不编译
-    - cron: "0 * * * *"
+    # 每 2 小时检查一次上游 FerroOS main HEAD；无新提交时只跑 check job，不编译
+    - cron: "0 */2 * * *"
 
 permissions:
   contents: write

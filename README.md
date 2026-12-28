@@ -4,7 +4,7 @@
 
 本仓库是**轻量覆盖层**：不含上游源码，Actions 构建时实时 clone 上游 [`Heroicus/FerroOS`](https://github.com/Heroicus/FerroOS)@`main`，复用其 `tools/multi-board/build-taurus.sh`（再由脚本拉取 `crysister/rtl9617c-immortalwrt` 内核/目标树、挂 ferroos feed、套用本仓库 defconfig）后编译并发布 Release；上游有新提交就自动紧跟编译。
 
-- 版本：**v1.0.2**
+- 版本：**v1.0.3**
 - 上游发行版：[`Heroicus/FerroOS`](https://github.com/Heroicus/FerroOS) 的 `main` 分支（每次构建实时记录 commit SHA）
 - 内核/目标树：`crysister/rtl9617c-immortalwrt`（由 `build-taurus.sh --upstream crysister` 拉取）
 - 界面：**FerroOS 原生 `ferro-web`（zero-LuCI）**，纯 Rust `zte-core` 控制面 + `ferro-ipsec-gw` IPsec 网关
@@ -75,6 +75,10 @@ docs/UPSTREAM-FERROOS.md              # FerroOS 上游口径、构建脚本与�
 ```
 
 ## 版本记录
+
+### v1.0.3
+
+- 上游自动检查周期由每小时改为**每 2 小时**（cron `0 */2 * * *`）；上游 FerroOS main 无新提交时只跑 check 判断、不触发编译，有新提交才紧跟编译并发 Release。
 
 ### v1.0.2
 
