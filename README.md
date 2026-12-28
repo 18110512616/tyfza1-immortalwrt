@@ -4,7 +4,7 @@
 
 本仓库是**轻量覆盖层**：不含上游源码，Actions 构建时实时 clone 上游 [`Heroicus/FerroOS`](https://github.com/Heroicus/FerroOS)@`main`，复用其 `tools/multi-board/build-taurus.sh`（再由脚本拉取 `crysister/rtl9617c-immortalwrt` 内核/目标树、挂 ferroos feed、套用本仓库 defconfig）后编译并发布 Release；上游有新提交就自动紧跟编译。
 
-- 版本：**v1.0.1**
+- 版本：**v1.0.2**
 - 上游发行版：[`Heroicus/FerroOS`](https://github.com/Heroicus/FerroOS) 的 `main` 分支（每次构建实时记录 commit SHA）
 - 内核/目标树：`crysister/rtl9617c-immortalwrt`（由 `build-taurus.sh --upstream crysister` 拉取）
 - 界面：**FerroOS 原生 `ferro-web`（zero-LuCI）**，纯 Rust `zte-core` 控制面 + `ferro-ipsec-gw` IPsec 网关
@@ -30,6 +30,14 @@
 固件内置 FerroOS / 9617c 原生组件：PON 控制套件、PE 双核协处理器、Wi-Fi 6 rtw89（RTL8852CE + RTL8192XBE）+ WFO 卸载、FTTR OLT（openwrt-fttr）、FXS 电话口、zRAM、UPnP、DDNS、strongSwan IPsec、硬件流卸载。
 
 **zero-LuCI 红线**：FerroOS 严格不安装任何 LuCI 包；`build-taurus.sh` 与本仓库 workflow 都有守卫，defconfig 里出现 `CONFIG_PACKAGE_luci` 直接编译失败。需要 SSH/文件传输走 `openssh-sftp-server`，Web 界面只用 ferro-web。
+
+### 透明代理（原生 mihomo，不用 PassWall）
+
+- 后端 `zte-core` 内置应用商店，提供 **mihomo（Clash.Meta）**、sing-box、xray-core 三个透明代理引擎，界面在 ferro-web 的「代理 / proxy_sec」分类管理。
+- **代理内核二进制不打进固件**：首次使用在 ferro-web 页面在线拉取 arm64 发行版（MetaCubeX/mihomo）或分片上传到 `/usr/bin/mihomo`；配置 `/etc/mihomo/config.yaml`、订阅元数据 `/etc/ferro/proxy-mihomo.json` 由后端生成，init 脚本 `/etc/init.d/mihomo` 自动落地。
+- 默认端口：TPROXY `7893`，external-controller `9090`（Web 面板 `/ui`）；规则体系为 Clash/YAML，fake-ip 默认 `198.18.0.0/15`。
+- TPROXY nftables 钩子所需内核模块已在 defconfig 固化（`kmod-nft-tproxy` / `kmod-nf-tproxy` / `kmod-nft-socket`）。
+- **不集成 PassWall / `luci-app-passwall`**：它强依赖 LuCI 基础栈，zero-LuCI 环境装不上，也会触发编译守卫。
 
 ## 用法
 
@@ -67,6 +75,12 @@ docs/UPSTREAM-FERROOS.md              # FerroOS 上游口径、构建脚本与�
 ```
 
 ## 版本记录
+
+### v1.0.2
+
+- 明确原生透明代理口径：采用 FerroOS 内置 **mihomo（Clash.Meta）**，由 ferro-web / zte-core 管理，不集成 PassWall（zero-LuCI）
+- 两份 defconfig 补齐 TPROXY nftables 内核模块（`kmod-nft-tproxy` / `kmod-nf-tproxy` / `kmod-nft-socket`），并记录 mihomo 路径、端口（tproxy 7893 / 控制器 9090）与安装方式（网页在线拉取 arm64 或分片上传）
+- 代理内核二进制不预打进固件，首用在 ferro-web 安装；sing-box / xray-core 后端同样支持
 
 ### v1.0.1
 

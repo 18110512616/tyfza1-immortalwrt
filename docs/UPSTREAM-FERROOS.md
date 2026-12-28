@@ -45,7 +45,23 @@
 | 网口灯序 | 标准 | 与 FPGA 相反，`GPIO_006/007` 作 `LED_USB1/0` |
 | `kmod-tyfza1-cane-fpga` / `openwrt-fttr` | 保留 | 保留（属 FTTR_COMMON） |
 
-## 5. 已知差异与待办
+## 5. 原生透明代理（mihomo / sing-box / xray-core）
+
+- 后端 `ferro-apid` 的 `app_store/proxy.rs` 内置三个透明代理引擎，前端 `ferro-web` 在 `proxy_sec` 分类列出，**对所有 target 不做板型门控**。
+- 引擎默认路径：
+
+| 引擎 | 配置 | 二进制 | 进程名 | WebUI 端口 | TPROXY 端口 |
+| --- | --- | --- | --- | ---: | ---: |
+| sing-box | `/etc/sing-box/config.json` | `/usr/bin/sing-box`（或 `/usr/sbin`） | `sing-box` | 9090 | 7895 |
+| xray-core | `/etc/xray/config.json` | `/usr/bin/xray`（`/usr/sbin`、`xray-core`） | `xray` | 0 | 12345 |
+| mihomo | `/etc/mihomo/config.yaml` | `/usr/bin/mihomo`（或 `/usr/sbin`） | `mihomo` | 9090 | 7893 |
+
+- 订阅元数据：`/etc/ferro/proxy-<app>.json`；init 脚本由后端生成（如 `/etc/init.d/mihomo`）。
+- **内核二进制不进固件**：网页端在线下载 `MetaCubeX/mihomo` arm64 发行版（按 ELF 头校验、大小上限），或分片上传（单包上限 80 MiB）；后端不内置 OpenWrt feed 的 mihomo 包。
+- TPROXY nftables 规则由后端渲染到 `table inet ferro_tproxy`，需要 `kmod-nft-tproxy`（依赖自动带入 `kmod-nf-tproxy`、`kmod-nf-conntrack`）与 `kmod-nft-socket`；fake-ip 默认 `198.18.0.0/15`。
+- **PassWall 不可用**：`luci-app-passwall` 强依赖 LuCI 基础栈，zero-LuCI 守卫在编译期拒绝；ferro-web 与 PassWall 控制面不互通。
+
+## 6. 已知差异与待办
 
 - **4GE 未覆盖**：crysister 上游 DTS 有 4GE 变体，但 FerroOS `configs/boards/tyfza1/board-profile.json` 未定义；本仓库矩阵暂不编，等上游补齐后加 defconfig 与矩阵项。
 - **真机变体未识别**：需设备上电进后台看 `board_name` / U-Boot strap 读数，确认是 2.5G 还是 4GE、FPGA 还是 ASIC；铭牌照片看不出。
