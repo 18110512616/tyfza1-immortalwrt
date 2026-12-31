@@ -1,8 +1,8 @@
 name: Build TYFZA1 FerroOS
 
 # 天邑 TYFZA1（Realtek RTL9617C Taurus）FerroOS 固件云编译
-# 自动跟随上游：每 2 小时检查 Heroicus/FerroOS@main，有新提交就自动编译并发布 Release
-# 手动触发：Actions → Build TYFZA1 FerroOS → Run workflow（无论上游是否有变化都强制编译）
+# 定时编译：每天北京时间 01:00 自动全量编译一次（带上滚动的 crysister 目标树最新），不再做每 2 小时上游变更轮询
+# 手动触发：Actions → Build TYFZA1 FerroOS → Run workflow（强制编译）
 #
 # FerroOS 是 zero-LuCI 发行版：原生 ferro-web 前端 + 纯 Rust zte-core 控制面，
 # 构建方式复用上游 FerroOS 仓库的 tools/multi-board/build-taurus.sh：
@@ -17,8 +17,8 @@ on:
         required: false
         default: "true"
   schedule:
-    # 每 2 小时检查一次上游 FerroOS main HEAD；无新提交时只跑 check job，不编译
-    - cron: "0 */2 * * *"
+    # 每天北京时间 01:00（UTC 17:00 前一天）自动全量编译一次，带上滚动的 crysister 目标树最新
+    - cron: "0 17 * * *"
 
 permissions:
   contents: write
@@ -39,10 +39,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
-      changed: ${{ steps.upstream.outputs.changed }}
       sha: ${{ steps.upstream.outputs.sha }}
     steps:
-      - name: Compare upstream FerroOS main HEAD with latest release
+      - name: Resolve upstream FerroOS main HEAD
         id: upstream
         env:
           GH_TOKEN: ${{ github.token }}
@@ -53,26 +52,12 @@ jobs:
             echo "::error::无法读取 ${{ env.FERROOS_REPO }}@${{ env.FERROOS_BRANCH }} HEAD"
             exit 1
           fi
-          SHORT=$(printf '%s' "$SHA" | cut -c1-7)
           echo "sha=$SHA" >> "$GITHUB_OUTPUT"
           echo "上游 ${{ env.FERROOS_REPO }}@${{ env.FERROOS_BRANCH }} HEAD: $SHA"
-          LATEST_TAG=$(curl -fsSL \
-            -H "Authorization: Bearer ${GH_TOKEN}" \
-            -H "Accept: application/vnd.github+json" \
-            "https://api.github.com/repos/${GITHUB_REPOSITORY}/releases/latest" \
-            | python3 -c 'import json,sys; print(json.load(sys.stdin).get("tag_name",""))' 2>/dev/null || true)
-          echo "最新 Release tag: ${LATEST_TAG:-<无>}"
-          if [ -n "$LATEST_TAG" ] && [[ "$LATEST_TAG" == *"-$SHORT-"* ]]; then
-            echo "最新 Release 已包含该上游 commit，跳过编译"
-            echo "changed=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "上游有未编译的新提交，自动触发编译"
-            echo "changed=true" >> "$GITHUB_OUTPUT"
-          fi
 
   build:
     needs: check
-    if: ${{ github.event_name == 'workflow_dispatch' || needs.check.outputs.changed == 'true' }}
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.schedule == '0 17 * * *' }}
     strategy:
       fail-fast: false
       matrix:
@@ -201,7 +186,7 @@ jobs:
     needs: [check, build]
     if: >-
       always() && needs.build.result == 'success' &&
-      (github.event_name == 'workflow_dispatch' || needs.check.outputs.changed == 'true') &&
+      (github.event_name == 'workflow_dispatch' || github.event.schedule == '0 17 * * *') &&
       inputs.publish_release != 'false'
     runs-on: ubuntu-latest
     steps:

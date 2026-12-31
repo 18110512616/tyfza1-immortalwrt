@@ -4,7 +4,7 @@
 
 本仓库是**轻量覆盖层**：不含上游源码，Actions 构建时实时 clone 上游 [`Heroicus/FerroOS`](https://github.com/Heroicus/FerroOS)@`main`，复用其 `tools/multi-board/build-taurus.sh`（再由脚本拉取 `crysister/rtl9617c-immortalwrt` 内核/目标树、挂 ferroos feed、套用本仓库 defconfig）后编译并发布 Release；上游有新提交就自动紧跟编译。
 
-- 版本：**v1.0.3**
+- 版本：**v1.0.4**
 - 上游发行版：[`Heroicus/FerroOS`](https://github.com/Heroicus/FerroOS) 的 `main` 分支（每次构建实时记录 commit SHA）
 - 内核/目标树：`crysister/rtl9617c-immortalwrt`（由 `build-taurus.sh --upstream crysister` 拉取）
 - 界面：**FerroOS 原生 `ferro-web`（zero-LuCI）**，纯 Rust `zte-core` 控制面 + `ferro-ipsec-gw` IPsec 网关
@@ -52,13 +52,9 @@
 gh workflow run build.yml -f publish_release=true
 ```
 
-### 自动跟随上游
+### 定时编译
 
-workflow 开启定时任务，每 **1 小时**检查一次 `Heroicus/FerroOS@main` HEAD：
-
-- 把上游最新 commit 与**最新 Release tag 里的上游短 SHA** 对比；
-- 已包含该 commit → 只跑 check，不编译；
-- 有未编译的新提交 → 自动编译并发 Release。
+workflow 每天**北京时间 01:00**（UTC 17:00）自动全量编译一次并发 Release，带上滚动的 crysister 目标树最新；不再做每 2 小时上游变更轮询，也不做"上游有变化才编"的判断。手动可在 Actions → Run workflow 强制编译。
 
 ### 变体与红线
 
@@ -75,6 +71,10 @@ docs/UPSTREAM-FERROOS.md              # FerroOS 上游口径、构建脚本与�
 ```
 
 ## 版本记录
+
+### v1.0.4
+
+- **取消每 2 小时上游变更轮询，改为每天凌晨自动编译**：删除 cron `0 */2 * * *` 及 check 阶段"上游 commit 是否已编入 Release"的比对判断；只保留一条 cron `0 17 * * *`（GitHub Actions cron 用 UTC，北京 01:00 = UTC 17:00 前一天），每天北京时间 01:00 无条件全量编译并发 Release，顺带把滚动拉取的 `crysister/rtl9617c-immortalwrt` 目标树最新驱动/补丁编进固件。build 与 Release 门禁不再受 `changed` 跳过判断影响。
 
 ### v1.0.3
 
