@@ -160,9 +160,11 @@ jobs:
           mkdir -p release
           echo "产物目录: ${OUT_DIR}"
           ls -lh "${OUT_DIR}" || true
+          # 只收固件镜像与 manifest；buildinfo / profiles.json / version/feeds.buildinfo
+          # 是构建诊断信息，且两个变体目录同名，进 Release 会触发同名资产重复上传竞态，不收集。
           find "${OUT_DIR}" -maxdepth 1 -type f \( \
             -name '*sysupgrade.itb' -o -name '*recovery.itb' -o \
-            -name '*.manifest' -o -name '*.buildinfo' -o -name '*.json' \
+            -name '*.manifest' \
             \) -exec cp -v {} release/ \;
           REC=$(ls release/*recovery.itb 2>/dev/null | head -1)
           SYS=$(ls release/*sysupgrade.itb 2>/dev/null | head -1)
@@ -172,15 +174,17 @@ jobs:
             exit 1
           fi
           (cd release && sha256sum *.itb > "SHA256SUMS-${PROFILE}.txt")
-          (cd release && sha256sum *.manifest *.json *.buildinfo >> "SHA256SUMS-${PROFILE}.txt" || true)
+          (cd release && sha256sum *.manifest >> "SHA256SUMS-${PROFILE}.txt" || true)
           cat "release/SHA256SUMS-${PROFILE}.txt"
 
       - name: Upload artifacts
+        # 双变体并行编译，产物需经 artifact 中转到汇总 Release job；保留 1 天，
+        # 发布后次日自动清除，不长期占用 Actions 存储配额。
         uses: actions/upload-artifact@v4
         with:
           name: ferroos-tyfza1-${{ steps.ferroos.outputs.sha }}-${{ matrix.profile }}
           path: release/
-          retention-days: 30
+          retention-days: 1
 
   release:
     needs: [check, build]
@@ -243,5 +247,8 @@ jobs:
             | `SHA256SUMS-<profile>.txt` | 对应变体的全产物校验和 |
 
             > 刷机流程、变体识别与救砖见仓库 `docs/FLASH-TYFZA1.md`。首刷必须先备份原厂分区，并核对后台 `board_name` 与机型一致。FPGA / ASIC 严禁互刷。
-          files: artifacts/**
+          files: |
+            artifacts/**/*.itb
+            artifacts/**/*.manifest
+            artifacts/**/*.txt
           fail_on_unmatched_files: false

@@ -4,7 +4,7 @@
 
 本仓库是**轻量覆盖层**：不含上游源码，Actions 构建时实时 clone 上游 [`Heroicus/FerroOS`](https://github.com/Heroicus/FerroOS)@`main`，复用其 `tools/multi-board/build-taurus.sh`（再由脚本拉取 `crysister/rtl9617c-immortalwrt` 内核/目标树、挂 ferroos feed、套用本仓库 defconfig）后编译并发布 Release；上游有新提交就自动紧跟编译。
 
-- 版本：**v1.0.4**
+- 版本：**v1.0.5**
 - 上游发行版：[`Heroicus/FerroOS`](https://github.com/Heroicus/FerroOS) 的 `main` 分支（每次构建实时记录 commit SHA）
 - 内核/目标树：`crysister/rtl9617c-immortalwrt`（由 `build-taurus.sh --upstream crysister` 拉取）
 - 界面：**FerroOS 原生 `ferro-web`（zero-LuCI）**，纯 Rust `zte-core` 控制面 + `ferro-ipsec-gw` IPsec 网关
@@ -44,7 +44,7 @@
 1. 仓库 Actions → **Build TYFZA1 FerroOS** → Run workflow（手动触发会强制编译，不管上游有没有变化）
 2. 两个变体同时并行编译，全部成功后汇总到同一个 Release；只有一个开关 `publish_release`（默认 true）
 3. 首次编译约 60~90 分钟（建工具链 / ccache），后续靠 ccache 明显提速
-4. 产物在 Release 与 Actions Artifacts（保留 30 天）
+4. 正式固件只进 Release；Actions Artifacts 仅作双变体并行编译的跨 job 中转，保留 **1 天** 即自动清除，不长期占用存储
 
 命令行同等操作：
 
@@ -71,6 +71,14 @@ docs/UPSTREAM-FERROOS.md              # FerroOS 上游口径、构建脚本与�
 ```
 
 ## 版本记录
+
+### v1.0.5
+
+- **修复发布步骤同名资产重复上传竞态（#11 卡草稿）**：双变体并行编译，`profiles.json` / `version.buildinfo` / `config.buildinfo` / `feeds.buildinfo` 在两个变体目录同名，汇总发布时 softprops 对同名资产重复更新元数据触发 404 竞态，导致 Release 停在草稿、缺 `feeds.buildinfo`。
+  - `Collect artifacts` 只收固件镜像（`*.itb`）与 `*.manifest`；构建诊断用的 buildinfo / json 不再收集，SHA256SUMS 只校验 itb + manifest。
+  - `Publish Release` 的 `files` 通配由 `artifacts/**` 收紧为 `artifacts/**/*.itb` / `*.manifest` / `*.txt`，杜绝重名小文件进 Release。
+- **压缩 Actions Artifacts 保留期 30 天 → 1 天**：双变体必须并行编译（串行约 5.5 小时，超 300 分钟 job 上限），产物仍需经 artifact 中转到汇总 Release job；保留 1 天、发布后次日自动清除，不再 30 天滚动堆积占用存储。
+- 清理 #11 带病草稿 Release（缺 `feeds.buildinfo`、未发布）及 8 个历史残留 artifact（约 414 MiB）；正式 Release 固件不受影响。
 
 ### v1.0.4
 
